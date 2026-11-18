@@ -1,0 +1,33 @@
+
+=================================================================
+  FINDORA AI - ARCFACE BENCHMARK EVALUATION REPORT
+=================================================================
+
+  Model:                ArcFace
+  Detector:             opencv
+  Dataset:              LFW (pairsDevTest)
+  Embedding Dimension:  512-D
+  Evaluated Pairs:      1000 (Positive: 500, Negative: 500)
+
+  PERFORMANCE METRICS:
+  -------------------------------------------------------------
+  Optimal Threshold:    0.230
+  Accuracy:             85.20%
+  Precision:            93.56%
+  Recall:               75.60%
+  F1-Score:             83.63%
+  ROC-AUC Score:        0.8819
+
+  CONFUSION MATRIX:
+  -------------------------------------------------------------
+                        Predicted Different    Predicted Same
+  Actual Different:     474                    26             
+  Actual Same:          122                    378            
+
+  SIMILARITY SCORE DISTRIBUTION:
+  -------------------------------------------------------------
+  Same Person (Positive):      Mean = 0.4500  (Std = 0.2533)
+  Different Person (Negative): Mean = 0.0614  (Std = 0.1251)
+  Separation Margin:           0.3886
+
+=================================================================

@@ -1,0 +1,14 @@
+deepface>=0.0.93
+torch>=2.0.0
+opencv-python-headless>=4.8.0
+onnxruntime>=1.16.0
+numpy>=1.24.0
+pandas>=2.0.0
+pillow>=10.0.0
+scikit-learn>=1.3.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+flask>=3.0.0
+jupyter>=1.0.0
+nbformat>=5.9.0
+ipykernel>=6.29.0

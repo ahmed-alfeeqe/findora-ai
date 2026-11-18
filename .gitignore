@@ -1,0 +1,38 @@
+# Virtual environments
+ai.venv/
+venv/
+.venv/
+env/
+
+# Python cache & Jupyter checkpoints
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+
+# Editor / machine-specific config
+.vscode/
+.idea/
+*.bat
+
+# Raw datasets (too large for Git - download LFW locally into raw/lfw/)
+raw/
+data/
+lfw/
+*.tgz
+*.tar.gz
+*.zip
+
+# Large generated embedding caches (regenerated locally)
+full_lfw_embeddings.pkl
+eval_embeddings_cache.pkl
+findora_embeddings.pkl
+
+# Private personal test images
+user_test/
+user_test_results.png
+debug_faces.py
+
+# OS files
+.DS_Store
+Thumbs.db
