@@ -1,203 +1,296 @@
 """
-Findora AI - Face Matching Engine
-==================================
-Load the pre-built embeddings database and match new faces against it.
-This is the core module that the Node.js backend will call.
+Findora AI — Face Matching Engine
+===================================
+Core module that loads the embedding database and performs:
+  - Face retrieval (1:N search) with identity‑level deduplication.
+  - Face verification (1:1 pair comparison).
 
-Usage:
-    # As a script (for testing):
-    python face_matcher.py path/to/test_image.jpg
+This module is imported by the API server and test scripts.
 
-    # As a module:
+Design decisions
+----------------
+* Uses ArcFace + cosine similarity as the primary matching signal.
+* Embeddings are pre‑normalized at build time, so cosine similarity =
+  simple dot product — O(N) vectorized NumPy, fast enough for databases
+  up to ~100 K without FAISS.
+* Similarity scores are raw cosine values in [−1, 1].  They are NOT
+  calibrated probabilities.  The API and reports label them as
+  "similarity_score" to avoid confusion.
+* Search results are **deduplicated by identity**: if the same person
+  has multiple images above the threshold, only the best match per
+  person is returned (with count of supporting images).
+
+Usage as a module::
+
     from face_matcher import FindoraFaceMatcher
     matcher = FindoraFaceMatcher()
-    results = matcher.find_matches("path/to/query.jpg", top_k=5)
+    result  = matcher.search("query.jpg", top_k=5)
+    result  = matcher.verify("img1.jpg", "img2.jpg")
 """
 
-import os
-import sys
-import pickle
+import logging
 import numpy as np
-from deepface import DeepFace
+from pathlib import Path
+from typing import Optional, Dict, Any, List
+from collections import defaultdict
+import pickle
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
-EMBEDDINGS_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "findora_embeddings.pkl"
+from config import (
+    EMBEDDINGS_DB_FILE, MODEL_NAME, DETECTOR_BACKEND,
+    DEFAULT_SIMILARITY_THRESHOLD,
 )
-MODEL_NAME = "ArcFace"
-DETECTOR_BACKEND = "opencv"
-SIMILARITY_THRESHOLD = 0.55    # Cosine similarity threshold for a "match"
+from face_processing import extract_embedding, extract_faces_from_image, select_primary_face
+
+logger = logging.getLogger("findora.face_matcher")
 
 
 class FindoraFaceMatcher:
     """
-    Core face matching engine for Findora.
-    Loads embeddings database and finds matches for query images.
+    Core face matching engine.
+
+    Parameters
+    ----------
+    embeddings_path : str or Path, optional
+        Override the default embeddings database path.
+    threshold : float, optional
+        Default cosine‑similarity threshold for verification and filtering.
     """
 
-    def __init__(self, embeddings_path=None):
-        """Load the embeddings database."""
-        path = embeddings_path or EMBEDDINGS_FILE
-        print(f"[FindoraFaceMatcher] Loading embeddings from {path}...")
+    def __init__(
+        self,
+        embeddings_path: Optional[str] = None,
+        threshold: Optional[float] = None,
+    ):
+        db_path = Path(embeddings_path) if embeddings_path else EMBEDDINGS_DB_FILE
+        if not db_path.is_file():
+            raise FileNotFoundError(
+                f"Embeddings database not found: {db_path}\n"
+                "Run build_embeddings.py first."
+            )
 
-        with open(path, "rb") as f:
+        logger.info("Loading embeddings from %s …", db_path)
+        with open(db_path, "rb") as f:
             self.db = pickle.load(f)
 
-        self.entries = self.db["entries"]
-        self.model_name = self.db["model"]
-        self.embedding_dim = self.db["embedding_dim"]
+        self.entries: list = self.db["entries"]
+        self.model_name: str = self.db.get("model", MODEL_NAME)
+        self.detector: str = self.db.get("detector", DETECTOR_BACKEND)
+        self.embedding_dim: int = self.db.get("embedding_dim", 512)
+        self.dataset_root: str = self.db.get("dataset_root", "")
+        self.threshold: float = threshold or DEFAULT_SIMILARITY_THRESHOLD
 
-        # Pre-compute the embeddings matrix for fast batch comparison
-        self.embeddings_matrix = np.array(
-            [e["embedding"] for e in self.entries],
-            dtype=np.float32
+        # Build the normalized embedding matrix.
+        # Embeddings SHOULD already be L2‑normalized from build_embeddings,
+        # but we re‑normalize defensively.
+        raw = np.array(
+            [self._get_embedding(e) for e in self.entries],
+            dtype=np.float32,
         )
-        # L2 normalize for cosine similarity
-        norms = np.linalg.norm(self.embeddings_matrix, axis=1, keepdims=True)
-        norms[norms == 0] = 1  # avoid division by zero
-        self.embeddings_normalized = self.embeddings_matrix / norms
+        norms = np.linalg.norm(raw, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        self.embeddings_matrix = raw / norms   # (N, 512)
 
-        self.person_names = [e["person_name"] for e in self.entries]
+        self.person_names = [self._get_person_name(e) for e in self.entries]
+        self.unique_persons = set(self.person_names)
 
-        print(f"[FindoraFaceMatcher] Loaded {len(self.entries)} embeddings "
-              f"({self.embedding_dim}D) from {len(set(self.person_names))} persons")
+        logger.info(
+            "Loaded %d embeddings (%d‑D) from %d persons.",
+            len(self.entries), self.embedding_dim, len(self.unique_persons),
+        )
 
-    def extract_embedding(self, img_path):
-        """Extract face embedding from a query image."""
+    # ------------------------------------------------------------------
+    # Schema helpers (handle both old "person" and new "person_name" keys)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _get_person_name(entry: dict) -> str:
+        return entry.get("person_name") or entry.get("person", "unknown")
+
+    @staticmethod
+    def _get_embedding(entry: dict) -> np.ndarray:
+        return entry["embedding"]
+
+    # ------------------------------------------------------------------
+    # Embedding extraction for query images
+    # ------------------------------------------------------------------
+    def _extract_query_embedding(self, img_path: str) -> Optional[np.ndarray]:
+        """Extract and L2‑normalize the primary face from a query image."""
+        emb = extract_embedding(
+            img_path,
+            model_name=self.model_name,
+            detector_backend=self.detector,
+            multi_face_policy="largest",
+        )
+        return emb  # already normalized by face_processing
+
+    # ------------------------------------------------------------------
+    # 1:N Search — identity‑deduplicated
+    # ------------------------------------------------------------------
+    def search(
+        self,
+        img_path: str,
+        top_k: int = 10,
+        threshold: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Search the database for faces matching the query image.
+
+        Returns a dict with:
+          - ``query_image``  : str
+          - ``faces_detected`` : int (how many faces DeepFace found in query)
+          - ``model``        : str
+          - ``threshold``    : float
+          - ``total_candidates`` : int
+          - ``candidates``   : list of identity‑level results, each with:
+                person_name, similarity_score, supporting_images (int),
+                best_match_filename
+        """
+        thresh = threshold if threshold is not None else self.threshold
+
+        # Detect all faces in query image
         try:
-            result = DeepFace.represent(
-                img_path=img_path,
-                model_name=self.model_name,
-                detector_backend=DETECTOR_BACKEND,
-                enforce_detection=False,
-                align=True
+            faces = extract_faces_from_image(
+                img_path, self.model_name, self.detector
             )
-            if result and len(result) > 0:
-                return np.array(result[0]["embedding"], dtype=np.float32)
-        except Exception as e:
-            print(f"[ERROR] Failed to extract embedding: {e}")
-        return None
+        except Exception as exc:
+            return {
+                "error": f"Failed to process query image: {exc}",
+                "query_image": img_path,
+                "candidates": [],
+            }
 
-    def cosine_similarity_batch(self, query_embedding):
-        """
-        Compute cosine similarity between query and ALL embeddings in database.
-        Returns array of similarities.
-        """
-        query_norm = query_embedding / (np.linalg.norm(query_embedding) + 1e-10)
-        similarities = np.dot(self.embeddings_normalized, query_norm)
-        return similarities
+        if not faces:
+            return {
+                "error": "No face detected in the query image.",
+                "query_image": img_path,
+                "faces_detected": 0,
+                "candidates": [],
+            }
 
-    def find_matches(self, img_path, top_k=10, threshold=None):
-        """
-        Find the top-K matching faces for a query image.
+        primary = select_primary_face(faces, policy="largest")
+        query_emb = primary["embedding"]
 
-        Args:
-            img_path:   Path to the query image
-            top_k:      Number of top matches to return
-            threshold:  Minimum cosine similarity (default: SIMILARITY_THRESHOLD)
+        # Cosine similarity = dot product (both sides L2‑normalized)
+        similarities = self.embeddings_matrix @ query_emb  # (N,)
 
-        Returns:
-            List of dicts with: person_name, similarity, filename, path
-        """
-        if threshold is None:
-            threshold = SIMILARITY_THRESHOLD
+        # Aggregate by identity: keep the best similarity per person
+        identity_best: Dict[str, dict] = {}
+        identity_count: Dict[str, int] = defaultdict(int)
 
-        # Extract query embedding
-        query_emb = self.extract_embedding(img_path)
-        if query_emb is None:
-            return {"error": "Could not detect a face in the query image", "matches": []}
-
-        # Compute similarities
-        similarities = self.cosine_similarity_batch(query_emb)
-
-        # Get top-K indices
-        top_indices = np.argsort(similarities)[::-1][:top_k]
-
-        matches = []
-        for idx in top_indices:
+        for idx in range(len(self.entries)):
             sim = float(similarities[idx])
-            if sim < threshold:
+            if sim < thresh:
                 continue
-            matches.append({
-                "person_name": self.entries[idx]["person_name"],
-                "similarity": round(sim, 4),
-                "confidence": f"{sim * 100:.1f}%",
-                "filename": self.entries[idx]["filename"],
-                "path": self.entries[idx]["path"],
-                "is_match": sim >= threshold
-            })
+            name = self.person_names[idx]
+            identity_count[name] += 1
+            if name not in identity_best or sim > identity_best[name]["similarity_score"]:
+                entry = self.entries[idx]
+                identity_best[name] = {
+                    "person_name": name,
+                    "similarity_score": round(sim, 4),
+                    "best_match_filename": entry.get("filename", ""),
+                    "best_match_rel_path": entry.get("rel_path", entry.get("path", "")),
+                }
+
+        # Sort by similarity descending, take top_k identities
+        ranked = sorted(
+            identity_best.values(),
+            key=lambda x: x["similarity_score"],
+            reverse=True,
+        )[:top_k]
+
+        for r in ranked:
+            r["supporting_images"] = identity_count[r["person_name"]]
 
         return {
             "query_image": img_path,
+            "faces_detected": len(faces),
             "model": self.model_name,
-            "threshold": threshold,
-            "total_matches": len(matches),
-            "matches": matches
+            "threshold": thresh,
+            "total_candidates": len(ranked),
+            "candidates": ranked,
         }
 
-    def verify_pair(self, img1_path, img2_path):
+    # ------------------------------------------------------------------
+    # 1:1 Verification
+    # ------------------------------------------------------------------
+    def verify(
+        self,
+        img1_path: str,
+        img2_path: str,
+        threshold: Optional[float] = None,
+    ) -> Dict[str, Any]:
         """
-        Verify if two images belong to the same person.
+        Verify whether two images depict the same person.
 
-        Returns:
-            Dict with verified (bool), similarity, and confidence
+        Returns a dict with:
+          - ``same_person``      : bool
+          - ``similarity_score`` : float (cosine similarity, NOT a probability)
+          - ``threshold``        : float
+          - ``model``            : str
         """
-        emb1 = self.extract_embedding(img1_path)
-        emb2 = self.extract_embedding(img2_path)
+        thresh = threshold if threshold is not None else self.threshold
 
-        if emb1 is None or emb2 is None:
-            return {"error": "Could not detect face in one or both images"}
+        emb1 = self._extract_query_embedding(img1_path)
+        emb2 = self._extract_query_embedding(img2_path)
 
-        # Cosine similarity
-        sim = float(np.dot(emb1, emb2) / (np.linalg.norm(emb1) * np.linalg.norm(emb2) + 1e-10))
+        if emb1 is None:
+            return {"error": f"No face detected in image 1: {img1_path}"}
+        if emb2 is None:
+            return {"error": f"No face detected in image 2: {img2_path}"}
 
+        sim = float(np.dot(emb1, emb2))
         return {
             "image_1": img1_path,
             "image_2": img2_path,
-            "verified": sim >= SIMILARITY_THRESHOLD,
-            "similarity": round(sim, 4),
-            "confidence": f"{sim * 100:.1f}%",
-            "threshold": SIMILARITY_THRESHOLD,
-            "model": self.model_name
+            "same_person": sim >= thresh,
+            "similarity_score": round(sim, 4),
+            "threshold": thresh,
+            "model": self.model_name,
+        }
+
+    # ------------------------------------------------------------------
+    # Utility
+    # ------------------------------------------------------------------
+    def info(self) -> Dict[str, Any]:
+        return {
+            "model": self.model_name,
+            "detector": self.detector,
+            "embedding_dim": self.embedding_dim,
+            "total_embeddings": len(self.entries),
+            "total_persons": len(self.unique_persons),
+            "threshold": self.threshold,
         }
 
 
 # ============================================================
-# CLI Testing
+# CLI
 # ============================================================
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage:")
-        print("  python face_matcher.py <query_image>           # Find matches")
-        print("  python face_matcher.py <image1> <image2>       # Verify pair")
-        sys.exit(1)
+    import sys
+
+    logging.basicConfig(level=logging.INFO)
 
     matcher = FindoraFaceMatcher()
+    print(f"Engine: {matcher.info()}\n")
 
     if len(sys.argv) == 2:
-        # Find matches
-        query_path = sys.argv[1]
-        print(f"\nSearching for matches for: {query_path}\n")
-        results = matcher.find_matches(query_path, top_k=5)
-
-        if "error" in results and results.get("matches") == []:
-            print(f"Error: {results['error']}")
-        else:
-            print(f"Found {results['total_matches']} matches:\n")
-            for i, m in enumerate(results["matches"], 1):
-                print(f"  #{i}  {m['person_name']:<30s}  "
-                      f"Similarity: {m['confidence']}  "
-                      f"{'✓ MATCH' if m['is_match'] else '✗'}")
-
-    elif len(sys.argv) == 3:
-        # Verify pair
-        result = matcher.verify_pair(sys.argv[1], sys.argv[2])
+        result = matcher.search(sys.argv[1], top_k=5)
         if "error" in result:
             print(f"Error: {result['error']}")
         else:
-            status = "✓ SAME PERSON" if result["verified"] else "✗ DIFFERENT PERSONS"
-            print(f"\nResult: {status}")
-            print(f"Similarity: {result['confidence']}")
+            print(f"Top {result['total_candidates']} candidates:\n")
+            for i, c in enumerate(result["candidates"], 1):
+                print(f"  #{i}  {c['person_name']:<30s}  "
+                      f"sim={c['similarity_score']:.4f}  "
+                      f"({c['supporting_images']} images)")
+    elif len(sys.argv) == 3:
+        result = matcher.verify(sys.argv[1], sys.argv[2])
+        if "error" in result:
+            print(f"Error: {result['error']}")
+        else:
+            status = "SAME PERSON" if result["same_person"] else "DIFFERENT"
+            print(f"Result: {status}  (similarity={result['similarity_score']:.4f})")
+    else:
+        print("Usage:")
+        print("  python face_matcher.py <query_image>          # Search")
+        print("  python face_matcher.py <image1> <image2>      # Verify")

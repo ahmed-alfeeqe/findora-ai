@@ -1,33 +1,46 @@
 
 =================================================================
-  FINDORA AI - ARCFACE BENCHMARK EVALUATION REPORT
+  FINDORA AI — ARCFACE EVALUATION REPORT
 =================================================================
 
   Model:                ArcFace
   Detector:             opencv
-  Dataset:              LFW (pairsDevTest)
-  Embedding Dimension:  512-D
-  Evaluated Pairs:      1000 (Positive: 500, Negative: 500)
+  Embedding Dimension:  512‑D
 
-  PERFORMANCE METRICS:
+  Threshold Selection:  pairsDevTrain (2200 pairs)
+  Final Evaluation:     pairsDevTest  (1000 pairs)
+  Skipped (test):       0
+
+  Selected Threshold:   0.295
+  (dev‑train accuracy:  86.55%)
+
+  VERIFICATION METRICS (pairsDevTest):
   -------------------------------------------------------------
-  Optimal Threshold:    0.230
-  Accuracy:             85.20%
-  Precision:            93.56%
-  Recall:               75.60%
-  F1-Score:             83.63%
-  ROC-AUC Score:        0.8819
+  Accuracy:             85.10%
+  Precision:            96.55%
+  Recall:               72.80%
+  F1‑Score:             83.01%
+  ROC‑AUC:              0.8819
+  False Positive Rate:  2.60%
+  False Negative Rate:  27.20%
 
   CONFUSION MATRIX:
   -------------------------------------------------------------
                         Predicted Different    Predicted Same
-  Actual Different:     474                    26             
-  Actual Same:          122                    378            
+  Actual Different:     487                    13             
+  Actual Same:          136                    364            
 
-  SIMILARITY SCORE DISTRIBUTION:
+  SCORE DISTRIBUTIONS:
   -------------------------------------------------------------
-  Same Person (Positive):      Mean = 0.4500  (Std = 0.2533)
-  Different Person (Negative): Mean = 0.0614  (Std = 0.1251)
-  Separation Margin:           0.3886
+  Same Person:          Mean = 0.4500  Std = 0.2533
+  Different Person:     Mean = 0.0614  Std = 0.1251
+  Separation Margin:    0.3886
+
+  RETRIEVAL METRICS (gallery/probe on test persons):
+  -------------------------------------------------------------
+  Gallery Size:         418
+  Number of Probes:     1778
+  Rank‑1 Accuracy:      69.01%
+  Recall@5:             73.28%
 
 =================================================================

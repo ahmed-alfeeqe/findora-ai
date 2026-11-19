@@ -60,8 +60,12 @@ python api_server.py
 
 ## REST API Endpoints (`api_server.py`)
 
+The AI service can be deployed with FastAPI (via `uvicorn`) or Flask automatically.
+
 | Endpoint | Method | Payload (`multipart/form-data`) | Description |
 | :--- | :---: | :--- | :--- |
-| `/api/health` | `GET` | — | Health check & loaded embedding count |
-| `/api/verify` | `POST` | `image1`, `image2` | Verify if two photos depict the same person |
-| `/api/match` | `POST` | `image`, `top_k` (opt), `threshold` (opt) | Retrieve top matching faces from database |
+| `/api/health` | `GET` | — | Service status, model info, and total loaded identities |
+| `/api/search` | `POST` | `image`, `top_k` (opt, default=10), `threshold` (opt, default=0.30) | Identity-deduplicated 1:N candidate retrieval with similarity scores and supporting image counts |
+| `/api/verify` | `POST` | `image1`, `image2`, `threshold` (opt) | 1:1 face verification with calibrated decision and raw cosine similarity |
+
+*(Note: `/api/match` is supported as an alias for `/api/search` for backward compatibility).*
