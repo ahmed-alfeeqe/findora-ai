@@ -2,10 +2,13 @@
 
 AI microservice and data science workspace for **Findora** (Graduation Project) — an AI-powered platform for missing persons and personal belongings retrieval.
 
+📖 **[تحميل الدليل والتوثيق التقني الشامل (PDF)](Findora_AI_Documentation.pdf)**
+
 ## Project Structure
 
 ```text
 findora_ai/
+├── Findora_AI_Documentation.pdf    # Comprehensive Technical Guide & File Documentation (12 Pages)
 ├── notebooks/
 │   └── lfw_audit.ipynb              # Comprehensive LFW Dataset Audit (integrity, imbalance, duplicates, quality, splits)
 ├── api_server.py                    # Flask REST API microservice for Node.js backend integration
