@@ -34,7 +34,7 @@ The raw LFW dataset is excluded from Git due to size (~180 MB). After cloning th
    - `<repo_root>/data/raw/lfw`
    - `<repo_root>/lfw`
    - Or set environment variable `LFW_DATA_DIR=/path/to/lfw`
-2. Optionally place `pairsDevTrain.txt` and `pairsDevTest.txt` in `<repo_root>/raw/` or `<repo_root>/`.
+2. place `pairsDevTrain.txt` and `pairsDevTest.txt` in `<repo_root>/raw/` or `<repo_root>/`.
 
 ## Quick Start
 
