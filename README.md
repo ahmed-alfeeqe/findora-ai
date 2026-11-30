@@ -27,19 +27,22 @@ findora_ai/
 
 ## Dataset Setup (LFW)
 
-The raw LFW dataset is excluded from Git due to size (~180 MB). 
-After cloning this repo:
+The raw LFW dataset is excluded from Git due to its size (~180 MB).
 
-1. Download and extract lfw.tgz so that the lfw/ folder is placed in any of these supported locations:
-   - `<repo_root>/raw/lfw` *(recommended)*
+After cloning this repository:
+
+1. Download and extract `lfw.tgz` so that the `lfw/` folder is placed in any of these supported locations:
+   - `<repo_root>/raw/lfw` (recommended)
    - `<repo_root>/data/raw/lfw`
    - `<repo_root>/lfw`
-   - Or set environment variable `LFW_DATA_DIR=/path/to/lfw`
-   - 
-2.Place pairsDevTrain.txt and pairsDevTest.txt in either:
-   - <repo_root>/raw/ (recommended)
-   - <repo_root>/
-   - 
+   - Or set the environment variable `LFW_DATA_DIR` to the dataset directory.
+
+2. Place `pairsDevTrain.txt` and `pairsDevTest.txt` in either:
+   - `<repo_root>/raw/` (recommended)
+   - `<repo_root>/`
+   
+The configuration module automatically resolves these paths. 
+
 ## Quick Start
 
 ```bash
