@@ -35,6 +35,7 @@ After cloning this repo:
    - `<repo_root>/data/raw/lfw`
    - `<repo_root>/lfw`
    - Or set environment variable `LFW_DATA_DIR=/path/to/lfw`
+   - 
 2.Place pairsDevTrain.txt and pairsDevTest.txt in either:
    - <repo_root>/raw/ (recommended)
    - <repo_root>/
